@@ -1,0 +1,39 @@
+name: Agent quality tests
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - "test/**"
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      HUNYUAN_API_KEY: ci-placeholder-not-a-real-key
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install locked dependencies
+        run: uv sync --dev --frozen
+      - name: Run deterministic Agent tests
+        run: |
+          mkdir -p test-results
+          uv run pytest -q -rxX --junitxml=test-results/junit.xml
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-results
+          path: test-results/junit.xml
