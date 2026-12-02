@@ -94,3 +94,99 @@ def test_risk_manager_sell_veto_prevents_buy():
     )
 
     assert broker.orders == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Known defect: action is normalized instead of validated against a strict enum",
+)
+def test_lowercase_action_is_rejected_by_contract():
+    broker = run_decision(valid_decision(action="buy"))
+
+    assert broker.orders == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Known defect: numeric strings are coerced instead of rejected by a schema",
+)
+def test_string_position_ratio_is_rejected_by_contract():
+    broker = run_decision(valid_decision(quantity_pct="0.5"))
+
+    assert broker.orders == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Known defect: required decision fields are not checked before execution",
+)
+def test_missing_learning_note_is_rejected_by_contract():
+    decision = json.loads(valid_decision())
+    del decision["learning_note"]
+
+    broker = run_decision(json.dumps(decision, ensure_ascii=False))
+
+    assert broker.orders == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Known defect: decision text fields have no maximum length",
+)
+def test_overlong_reason_is_rejected_by_contract():
+    decision = json.loads(valid_decision())
+    decision["reason"] = "x" * 10_001
+
+    broker = run_decision(json.dumps(decision, ensure_ascii=False))
+
+    assert broker.orders == []
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Known defect: NaN is not explicitly rejected at the decision boundary",
+)
+def test_nan_position_ratio_is_explicitly_rejected(capsys):
+    broker = run_decision(valid_decision(quantity_pct=float("nan")))
+    output = capsys.readouterr().out
+
+    assert broker.orders == []
+    assert "Rejected unsafe decision" in output
+
+
+class RejectingBroker(RecordingBroker):
+    def buy(self, date, symbol, price, quantity):
+        self.orders.append(("BUY", date, symbol, price, quantity))
+        return False
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Known defect: a False Broker response is not surfaced as an order failure",
+)
+def test_broker_rejection_is_reported(capsys):
+    broker = RejectingBroker()
+    strategy = AgentStrategy(broker)
+    strategy.symbol = "000001"
+    strategy.history = {"000001": [10.0] * 5}
+    strategy.news_data = []
+    strategy.app = FixedDecisionApp(valid_decision())
+    bar = {"open": 10.0, "high": 10.5, "low": 9.8, "close": 10.0, "volume": 1000}
+
+    asyncio.run(strategy._run_graph("2026-01-05", bar))
+
+    assert "Broker rejected BUY order" in capsys.readouterr().out
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="Known defect: replaying one daily decision can submit the order twice",
+)
+def test_replaying_same_daily_decision_is_idempotent():
+    strategy, broker = make_strategy(valid_decision())
+    bar = {"open": 10.0, "high": 10.5, "low": 9.8, "close": 10.0, "volume": 1000}
+
+    asyncio.run(strategy._run_graph("2026-01-05", bar))
+    asyncio.run(strategy._run_graph("2026-01-05", bar))
+
+    assert len(broker.orders) == 1
